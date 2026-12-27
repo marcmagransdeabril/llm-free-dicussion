@@ -119,6 +119,15 @@ def main():
     now = datetime.now()
     log = Path(a.log) if a.log else Path("discussion") / f"{now:%Y%m%d_%H%M%S}_dialog.md"
     log.parent.mkdir(parents=True, exist_ok=True)
+    if not a.log:  # reserve a unique name so parallel runs never share a file
+        for k in range(1, 1000):
+            cand = log if k == 1 else log.with_name(f"{log.stem}_{k}{log.suffix}")
+            try:
+                cand.open("x").close()
+                log = cand
+                break
+            except FileExistsError:
+                continue
     labels = [f"Agent 1 ({a.agent1_model})", f"Agent 2 ({a.agent2_model})"]
 
     agent_text = None
