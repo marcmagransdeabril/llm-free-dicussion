@@ -9,6 +9,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -86,6 +87,38 @@ class AcpAgent:
             self.proc.kill()
 
 
+class OllamaAgent:
+    """Agent backed by an Ollama HTTP server (/api/chat). Keeps its own message history.
+
+    No system prompt is sent unless one is given, so the model sees only the dialogue.
+    """
+
+    def __init__(self, name, model, url, system=None, num_ctx=32768, think=False, timeout=3600):
+        self.name, self.model, self.url = name, model, url.rstrip("/")
+        self.num_ctx, self.think, self.timeout = num_ctx, think, timeout
+        self.history = [{"role": "system", "content": system}] if system else []
+
+    def say(self, text):
+        self.history.append({"role": "user", "content": text})
+        body = json.dumps({
+            "model": self.model, "messages": self.history, "stream": False,
+            "think": self.think, "options": {"num_ctx": self.num_ctx},
+        }).encode()
+        req = urllib.request.Request(f"{self.url}/api/chat", body, {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            res = json.load(r)
+        reply = res["message"]["content"].strip()
+        used = res.get("prompt_eval_count", 0) + res.get("eval_count", 0)
+        if used > 0.9 * self.num_ctx:
+            print(f"warning: {self.name} used {used}/{self.num_ctx} context tokens; "
+                  "oldest turns may be dropped. Raise --num-ctx.", file=sys.stderr)
+        self.history.append({"role": "assistant", "content": reply})
+        return reply
+
+    def close(self):
+        pass
+
+
 def run(*cmd):
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
@@ -106,8 +139,14 @@ def git_info():
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--n", type=int, required=True, help="number of dialog steps (replies)")
-    ap.add_argument("--agent1-model", default=DEFAULT_MODEL)
-    ap.add_argument("--agent2-model", default=DEFAULT_MODEL)
+    ap.add_argument("--agent1-model", default=DEFAULT_MODEL,
+                    help="Kiro model ID, or ollama:<model> to use an Ollama server (e.g. ollama:qwen3.6:35b-a3b)")
+    ap.add_argument("--agent2-model", default=DEFAULT_MODEL, help="same as --agent1-model")
+    ap.add_argument("--ollama-url", default="http://localhost:11434")
+    ap.add_argument("--num-ctx", type=int, default=32768, help="Ollama context window in tokens")
+    ap.add_argument("--think", action="store_true", help="let Ollama models think (slower; thoughts are not logged)")
+    ap.add_argument("--system-file", default=None,
+                    help="optional system prompt for Ollama agents (default: none, no system prompt at all)")
     ap.add_argument("--prompt-file", default="INITIAL_PROMPT.md")
     ap.add_argument("--agent-file", default="agent.md",
                     help="custom agent config (Markdown with front matter) used by both agents; "
@@ -130,9 +169,14 @@ def main():
                 continue
     labels = [f"Agent 1 ({a.agent1_model})", f"Agent 2 ({a.agent2_model})"]
 
+    models = [a.agent1_model, a.agent2_model]
+    uses_kiro = any(not m.startswith("ollama:") for m in models)
+    uses_ollama = any(m.startswith("ollama:") for m in models)
+    system_text = Path(a.system_file).read_text().strip() if a.system_file else None
+
     agent_text = None
     agent_name = None
-    if a.agent_file.lower() != "none":
+    if uses_kiro and a.agent_file.lower() != "none":
         agent_text = Path(a.agent_file).read_text().strip()
         agent_name = AGENT_NAME
 
@@ -141,21 +185,30 @@ def main():
             agent_dir = Path(cwd) / ".kiro" / "agents"
             agent_dir.mkdir(parents=True)
             (agent_dir / f"{AGENT_NAME}.md").write_text(agent_text + "\n")
-        agents = [AcpAgent("agent1", a.agent1_model, cwd, agent_name),
-                  AcpAgent("agent2", a.agent2_model, cwd, agent_name)]
+        agents = []
         try:
+            for k, m in enumerate(models, 1):
+                if m.startswith("ollama:"):
+                    agents.append(OllamaAgent(f"agent{k}", m[len("ollama:"):], a.ollama_url,
+                                              system_text, a.num_ctx, a.think))
+                else:
+                    agents.append(AcpAgent(f"agent{k}", m, cwd, agent_name))
             with log.open("w") as f:
                 f.write(
                     f"# Dialog {now:%Y-%m-%d %H:%M:%S}\n\n"
                     f"- Git commit: {git_info()}\n"
-                    f"- kiro-cli: {run('kiro-cli', '--version') or 'unknown'}\n"
-                    f"- Agent 1 model: `{a.agent1_model}`\n"
+                    + (f"- kiro-cli: {run('kiro-cli', '--version') or 'unknown'}\n" if uses_kiro else "")
+                    + (f"- Ollama: {run('ollama', '--version') or 'unknown'} at {a.ollama_url}"
+                       f" (num_ctx {a.num_ctx}, think {a.think}, "
+                       f"system prompt {'`' + a.system_file + '`' if system_text else 'none'})\n" if uses_ollama else "")
+                    + f"- Agent 1 model: `{a.agent1_model}`\n"
                     f"- Agent 2 model: `{a.agent2_model}`\n"
                     f"- Steps: {a.n}\n"
                     f"- Prompt file: `{a.prompt_file}`\n"
-                    f"- Agent config: {'`' + a.agent_file + '`' if agent_text else 'none (default Kiro agent)'}\n"
-                    f"- Command: `{' '.join(sys.argv)}`\n\n"
+                    + (f"- Agent config: {'`' + a.agent_file + '`' if agent_text else 'none (default Kiro agent)'}\n" if uses_kiro else "")
+                    + f"- Command: `{' '.join(sys.argv)}`\n\n"
                     + (f"## Agent config\n\nBoth agents ran with this custom agent:\n\n````markdown\n{agent_text}\n````\n\n" if agent_text else "")
+                    + (f"## System prompt (Ollama agents)\n\n````markdown\n{system_text}\n````\n\n" if system_text else "")
                     + f"## Initial prompt\n\n{prompt}\n\n---\n")
                 f.flush()
                 message = prompt
