@@ -28,8 +28,12 @@ python discuss.py --n 10 --agent1-model claude-opus-5.5 --agent2-model claude-ha
 | `--agent1-model` | `claude-sonnet-5.5` | Model for agent 1 |
 | `--agent2-model` | `claude-sonnet-5.5` | Model for agent 2 |
 | `--prompt-file` | `INITIAL_PROMPT.md` | File with the initial prompt |
+| `--agent-file` | `agent.md` | Custom Kiro agent (Markdown, front matter + system prompt) used by both agents. It disables tools and tells the agents to drop the assistant persona and style rules. `none` uses the default Kiro agent |
 | `--log` | `discussion/YYYYMMDD_HHMMSS_dialog.md` | Output Markdown log. Each run creates a new file, so discussions accumulate in `discussion/` |
 
 List available model IDs with `kiro-cli chat --list-models`.
 
-Tools are never allowed: permission requests are declined, and the agents run in a temporary empty directory.
+Tools are off: `agent.md` sets `tools: []`, permission requests are declined, and the agents run in a temporary empty directory.
+The script copies `agent.md` into that directory's `.kiro/agents/` and selects it for both sessions. The full agent config is also written at the top of each dialog file.
+
+Kiro's built-in system prompt cannot be removed. A custom agent's prompt is added to it, so `agent.md` asks the agents to ignore the built-in persona and style rules. In tests the agents followed that, but they still know the built-in prompt exists.

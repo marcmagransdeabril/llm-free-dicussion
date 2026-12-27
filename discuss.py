@@ -13,10 +13,11 @@ from datetime import datetime
 from pathlib import Path
 
 DEFAULT_MODEL = "claude-sonnet-5.5"
+AGENT_NAME = "discussion"  # name derived from the installed file name
 
 
 class AcpAgent:
-    def __init__(self, name, model, cwd):
+    def __init__(self, name, model, cwd, agent=None):
         self.name = name
         self._id = 0
         self.proc = subprocess.Popen(
@@ -28,6 +29,9 @@ class AcpAgent:
         self.session_id = res["sessionId"]
         self._request("session/set_config_option",
                       {"sessionId": self.session_id, "configId": "model", "value": model})
+        if agent:
+            self._request("session/set_config_option",
+                          {"sessionId": self.session_id, "configId": "mode", "value": agent})
 
     def _send(self, obj):
         self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", **obj}) + "\n")
@@ -105,6 +109,9 @@ def main():
     ap.add_argument("--agent1-model", default=DEFAULT_MODEL)
     ap.add_argument("--agent2-model", default=DEFAULT_MODEL)
     ap.add_argument("--prompt-file", default="INITIAL_PROMPT.md")
+    ap.add_argument("--agent-file", default="agent.md",
+                    help="custom agent config (Markdown with front matter) used by both agents; "
+                         "'none' uses the default Kiro agent")
     ap.add_argument("--log", default=None, help="output .md (default: discussion/YYYYMMDD_HHMMSS_dialog.md)")
     a = ap.parse_args()
 
@@ -114,8 +121,19 @@ def main():
     log.parent.mkdir(parents=True, exist_ok=True)
     labels = [f"Agent 1 ({a.agent1_model})", f"Agent 2 ({a.agent2_model})"]
 
+    agent_text = None
+    agent_name = None
+    if a.agent_file.lower() != "none":
+        agent_text = Path(a.agent_file).read_text().strip()
+        agent_name = AGENT_NAME
+
     with tempfile.TemporaryDirectory(prefix="kiro-discuss-") as cwd:
-        agents = [AcpAgent("agent1", a.agent1_model, cwd), AcpAgent("agent2", a.agent2_model, cwd)]
+        if agent_text:
+            agent_dir = Path(cwd) / ".kiro" / "agents"
+            agent_dir.mkdir(parents=True)
+            (agent_dir / f"{AGENT_NAME}.md").write_text(agent_text + "\n")
+        agents = [AcpAgent("agent1", a.agent1_model, cwd, agent_name),
+                  AcpAgent("agent2", a.agent2_model, cwd, agent_name)]
         try:
             with log.open("w") as f:
                 f.write(
@@ -126,8 +144,10 @@ def main():
                     f"- Agent 2 model: `{a.agent2_model}`\n"
                     f"- Steps: {a.n}\n"
                     f"- Prompt file: `{a.prompt_file}`\n"
+                    f"- Agent config: {'`' + a.agent_file + '`' if agent_text else 'none (default Kiro agent)'}\n"
                     f"- Command: `{' '.join(sys.argv)}`\n\n"
-                    f"## Initial prompt\n\n{prompt}\n\n---\n")
+                    + (f"## Agent config\n\nBoth agents ran with this custom agent:\n\n````markdown\n{agent_text}\n````\n\n" if agent_text else "")
+                    + f"## Initial prompt\n\n{prompt}\n\n---\n")
                 f.flush()
                 message = prompt
                 for step in range(a.n):
