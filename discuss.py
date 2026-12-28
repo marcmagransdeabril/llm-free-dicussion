@@ -93,21 +93,28 @@ class OllamaAgent:
     No system prompt is sent unless one is given, so the model sees only the dialogue.
     """
 
-    def __init__(self, name, model, url, system=None, num_ctx=32768, think=False, timeout=3600):
+    def __init__(self, name, model, url, system=None, num_ctx=32768, think=False, timeout=3600,
+                 max_tokens=None):
         self.name, self.model, self.url = name, model, url.rstrip("/")
         self.num_ctx, self.think, self.timeout = num_ctx, think, timeout
+        self.max_tokens = max_tokens  # hard cap on reply length, enforced server-side
+        self.last_truncated = False   # True if the last reply hit max_tokens
         self.history = [{"role": "system", "content": system}] if system else []
 
     def say(self, text):
         self.history.append({"role": "user", "content": text})
+        options = {"num_ctx": self.num_ctx}
+        if self.max_tokens:
+            options["num_predict"] = self.max_tokens
         body = json.dumps({
             "model": self.model, "messages": self.history, "stream": False,
-            "think": self.think, "options": {"num_ctx": self.num_ctx},
+            "think": self.think, "options": options,
         }).encode()
         req = urllib.request.Request(f"{self.url}/api/chat", body, {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=self.timeout) as r:
             res = json.load(r)
         reply = res["message"]["content"].strip()
+        self.last_truncated = res.get("done_reason") == "length"
         used = res.get("prompt_eval_count", 0) + res.get("eval_count", 0)
         if used > 0.9 * self.num_ctx:
             print(f"warning: {self.name} used {used}/{self.num_ctx} context tokens; "
