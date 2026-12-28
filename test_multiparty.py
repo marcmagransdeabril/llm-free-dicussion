@@ -39,6 +39,25 @@ def run_main(parties, n, prompt="PROMPT"):
 
 
 class MultipartyTest(unittest.TestCase):
+    def test_no_cap_by_default(self):
+        seen = {}
+
+        class Capture(FakeAgent):
+            def __init__(self, name, *args, **kwargs):
+                super().__init__(name, *args, **kwargs)
+                seen[name] = kwargs.get("max_tokens")
+
+        with tempfile.TemporaryDirectory() as d:
+            pf = Path(d) / "p.md"
+            pf.write_text("PROMPT")
+            argv = ["multiparty.py", "--parties", "3", "--n", "3", "--prompt-file", str(pf),
+                    "--log", str(Path(d) / "log.md")]
+            with mock.patch.object(multiparty, "OllamaAgent", Capture), mock.patch.object(sys, "argv", argv):
+                multiparty.main()
+            log = (Path(d) / "log.md").read_text()
+        self.assertEqual(set(seen.values()), {None})
+        self.assertIn("Reply cap: none", log)
+
     def test_reply_cap_is_share_of_context_split_over_n_minus_1(self):
         self.assertEqual(multiparty.reply_cap(32768, 0.5, 3), 8192)
         self.assertEqual(multiparty.reply_cap(32768, 0.5, 5), 4096)
@@ -58,7 +77,7 @@ class MultipartyTest(unittest.TestCase):
             pf = Path(d) / "p.md"
             pf.write_text("PROMPT")
             argv = ["multiparty.py", "--parties", "4", "--n", "6", "--prompt-file", str(pf),
-                    "--log", str(Path(d) / "log.md"), "--num-ctx", "24000"]
+                    "--log", str(Path(d) / "log.md"), "--num-ctx", "24000", "--input-share", "0.5"]
             with mock.patch.object(multiparty, "OllamaAgent", Capture), mock.patch.object(sys, "argv", argv):
                 multiparty.main()
             log = (Path(d) / "log.md").read_text()

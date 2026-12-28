@@ -58,10 +58,10 @@ def main():
     ap.add_argument("--prompt-file", default="INITIAL_PROMPT.md")
     ap.add_argument("--ollama-url", default="http://localhost:11434")
     ap.add_argument("--num-ctx", type=int, default=32768, help="Ollama context window in tokens")
-    ap.add_argument("--input-share", type=float, default=0.5,
+    ap.add_argument("--input-share", type=float, default=0.0,
                     help="fraction of --num-ctx that the N-1 replies read per turn may fill; each reply is "
                          "capped at num_ctx*share/(N-1) tokens, enforced on the server and not told to the "
-                         "participants (Ollama only; 0 disables; default 0.5)")
+                         "participants (Ollama only; default 0 = no cap, nothing extra is sent)")
     ap.add_argument("--think", action="store_true", help="let Ollama models think (slower; thoughts are not logged)")
     ap.add_argument("--system-file", default=None,
                     help="optional system prompt for Ollama participants (default: none)")
@@ -83,7 +83,7 @@ def main():
     cap = reply_cap(a.num_ctx, a.input_share, a.parties) if ollama else None
     if cap and a.think:
         print("warning: with --think, thinking tokens also count toward the reply cap", file=sys.stderr)
-    if not ollama and a.input_share not in (0, 0.5):
+    if not ollama and a.input_share:
         print("warning: --input-share only applies to Ollama participants", file=sys.stderr)
 
     log = Path(a.log) if a.log else reserve_log(Path("discussion") / f"{now:%Y%m%d_%H%M%S}_dialog.md")

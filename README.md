@@ -58,5 +58,5 @@ python multiparty.py --parties 3 --n 12 --model claude-haiku-5.5   # Kiro model 
 python -m unittest test_multiparty                                  # offline tests, no model needed
 ```
 
-Options: `--parties` (default 3), `--n` (total replies), `--model`, `--prompt-file`, `--ollama-url`, `--num-ctx`, `--think`, `--system-file`, `--agent-file` (Kiro only, default none), `--log`.
+Options: `--parties` (default 3), `--input-share` (optional reply cap, off by default), `--n` (total replies), `--model`, `--prompt-file`, `--ollama-url`, `--num-ctx`, `--think`, `--system-file`, `--agent-file` (Kiro only, default none), `--log`.
 Logs go to `discussion/` like the two-party script.
