@@ -9,6 +9,8 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -101,6 +103,25 @@ class OllamaAgent:
         self.last_truncated = False   # True if the last reply hit max_tokens
         self.history = [{"role": "system", "content": system}] if system else []
 
+    def _post(self, req, waits=(10, 30, 90, 300)):
+        """POST with retries on server errors (HTTP 5xx) and connection failures,
+        e.g. the first request after the machine woke from suspend."""
+        for attempt in range(len(waits) + 1):
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                    return json.load(r)
+            except urllib.error.HTTPError as e:
+                if e.code < 500 or attempt == len(waits):
+                    raise
+                err = f"HTTP {e.code}"
+            except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+                if attempt == len(waits):
+                    raise
+                err = repr(e)
+            print(f"warning: {self.name}: Ollama request failed ({err}); "
+                  f"retrying in {waits[attempt]}s", file=sys.stderr)
+            time.sleep(waits[attempt])
+
     def say(self, text):
         self.history.append({"role": "user", "content": text})
         options = {"num_ctx": self.num_ctx}
@@ -111,8 +132,7 @@ class OllamaAgent:
             "think": self.think, "options": options,
         }).encode()
         req = urllib.request.Request(f"{self.url}/api/chat", body, {"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
-            res = json.load(r)
+        res = self._post(req)
         reply = res["message"]["content"].strip()
         self.last_truncated = res.get("done_reason") == "length"
         used = res.get("prompt_eval_count", 0) + res.get("eval_count", 0)
